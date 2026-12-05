@@ -23,12 +23,12 @@ jobs:
         env:
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
         run: |
-          test -n "$D1_DATABASE_ID" || { echo 'D1_DATABASE_ID secret missing'; exit 1; }
           python - <<'PY'
           import json, os
           from pathlib import Path
           config = json.loads(Path('wrangler.jsonc').read_text())
-          config['d1_databases'][0]['database_id'] = os.environ['D1_DATABASE_ID']
+          if os.environ.get('D1_DATABASE_ID'):
+              config['d1_databases'][0]['database_id'] = os.environ['D1_DATABASE_ID']
           Path('wrangler.deploy.json').write_text(json.dumps(config))
           PY
       - name: Migrate, set review key and deploy

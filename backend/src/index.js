@@ -3,7 +3,7 @@ import {phaseAt, routeView, saveFix, OUTBOUND_AT, RETURN_AT} from './route.js';
 
 const MAX_BYTES = 1_500_000;
 const MAX_BULK = 500;
-const MAX_TOTAL_BYTES = 2_000_000_000;
+const MAX_TOTAL_BYTES = 10_000_000_000;
 const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
 function cors(request, env) {
@@ -187,7 +187,7 @@ export default {
         const reservation = await env.DB.prepare(
           "INSERT INTO photos (id,original_name,mime_type,bytes,caption,uploader_name,storage_key,status) SELECT ?,?,?,?,?,?,?,'uploading' WHERE COALESCE((SELECT SUM(bytes) FROM photos WHERE status != 'rejected'),0) + ? <= ?"
         ).bind(id,file.name.slice(0,180),file.type,file.size,caption,name,key,file.size,MAX_TOTAL_BYTES).run();
-        if (!reservation.meta.changes) return json({ error: 'The 2 GB photo space is full. Ask the organiser to delete unwanted photos.' }, 507, headers);
+        if (!reservation.meta.changes) return json({ error: 'The 10 GB photo space is full. Ask the organiser to delete unwanted photos.' }, 507, headers);
         try {
           await env.PHOTOS.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
           const saved = await env.DB.prepare("UPDATE photos SET status='pending' WHERE id=? AND status='uploading'").bind(id).run();

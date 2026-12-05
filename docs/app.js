@@ -1,7 +1,7 @@
 function updateCountdown(){
-  const start = new Date('2026-12-07T14:00:00+05:30');
+  const start = new Date('2026-12-07T09:00:00+05:30');
   let ms = start - new Date();
-  if (ms <= 0){ document.getElementById('days').textContent='0'; document.getElementById('hours').textContent='0'; document.getElementById('mins').textContent='0'; return; }
+  if (ms <= 0){ document.getElementById('countdownWrap').hidden=true; return; }
   const days=Math.floor(ms/86400000); ms%=86400000;
   const hours=Math.floor(ms/3600000); ms%=3600000;
   const mins=Math.floor(ms/60000);

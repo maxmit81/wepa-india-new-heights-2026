@@ -1,4 +1,5 @@
 import {photoArchive} from './archive.js';
+import {phaseAt, routeView, saveFix, OUTBOUND_AT, RETURN_AT} from './route.js';
 
 const MAX_BYTES = 1_500_000;
 const MAX_BULK = 500;
@@ -139,6 +140,24 @@ export default {
       if (path === '/api/weather' && request.method === 'GET') {
         const conditions = await weather(env);
         return conditions ? json(conditions, 200, headers) : json({ error: 'Weather service is awaiting its AccuWeather key.' }, 503, headers);
+      }
+      if (path === '/api/route' && request.method === 'GET') {
+        const row = await env.DB.prepare('SELECT * FROM bus_route WHERE id=1').first();
+        return json(routeView(Date.now(),row),200,headers);
+      }
+      if (path === '/api/admin/route/location' && request.method === 'POST') {
+        const result=await saveFix(env,await request.json());
+        return json(result,result.status,headers);
+      }
+      if (path === '/api/admin/route/state' && request.method === 'POST') {
+        const {phase}=await request.json();
+        const now=Date.now();
+        if(!((phase==='arrived'&&now>=OUTBOUND_AT&&now<RETURN_AT)||
+             (phase==='ended'&&now>=RETURN_AT)))
+          return json({error:'This milestone is not available yet.'},400,headers);
+        await env.DB.prepare('UPDATE bus_route SET phase=?,updated_at=? WHERE id=1')
+          .bind(phase,new Date(now).toISOString()).run();
+        return json({phase},200,headers);
       }
       if (path === '/api/health' && request.method === 'GET') {
         await env.DB.prepare('SELECT storage_key FROM photos LIMIT 1').first();

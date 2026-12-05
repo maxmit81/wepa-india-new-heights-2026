@@ -94,7 +94,7 @@ async function loadSubmissions() {
     data.pending.push(...more.pending); data.approved.push(...more.approved); next = more.nextOffset;
   }
   document.getElementById('storageUsage').textContent = data.storage
-    ? (data.storage.usedBytes / 1e6).toFixed(1) + ' MB used of 2 GB · Deleting photos frees space.' : '';
+    ? (data.storage.usedBytes / 1e6).toFixed(1) + ' MB used of ' + (data.storage.capacityBytes / 1e9).toFixed(0) + ' GB · Deleting photos frees space.' : '';
   previewObserver?.disconnect();
   const generation = ++previewGeneration;
   previewObserver = new IntersectionObserver(entries => {

@@ -21,7 +21,7 @@ async function checkPhotoService() {
     const result = await response.json();
     if (!response.ok || !result.ready) throw new Error('Unavailable');
     setPhotoEnabled(true);
-    showStatus(photoStatus, 'Ready to upload. Photos are reviewed before appearing below.');
+    showStatus(photoStatus, 'Ready to upload. Photos and videos are reviewed before appearing below.');
     return true;
   } catch {
     setPhotoEnabled(false);
@@ -86,10 +86,10 @@ async function loadGallery(append = false) {
     for (const photo of photos) {
       const figure = document.createElement('figure');
       figure.className = 'photo-card';
-      const img = document.createElement('img');
+      const img = document.createElement(photo.mime?.startsWith('video/')?'video':'img');
       img.src = apiUrl(`/api/photos/${encodeURIComponent(photo.id)}/image`);
-      img.alt = photo.caption || 'DEC off-site moment';
-      img.loading = 'lazy';
+      if (img.tagName === 'VIDEO') { img.controls=true; img.preload='none'; img.setAttribute('aria-label',photo.caption||'DEC off-site video'); }
+      else {img.alt = photo.caption || 'DEC off-site moment'; img.loading = 'lazy';}
       const caption = document.createElement('figcaption');
       caption.textContent = photo.caption || 'A moment from New Heights';
       if (photo.name) {
@@ -116,8 +116,8 @@ photoStatus.after(resultsList);
 let uploading = false;
 photoInput.addEventListener('change', () => {
   const count = photoInput.files.length;
-  photoInput.setCustomValidity(count > 15 ? 'Please select no more than 15 photos at a time.' : '');
-  showStatus(photoStatus, count > 15 ? 'Too many photos. Please choose up to 15 at a time.' : count ? count + ' photo' + (count === 1 ? '' : 's') + ' selected. Ready to upload.' : 'Choose up to 15 photos.', count > 15 ? 'error' : '');
+  photoInput.setCustomValidity(count > 15 ? 'Please select no more than 15 files at a time.' : '');
+  showStatus(photoStatus, count > 15 ? 'Too many files. Please choose up to 15 at a time.' : count ? count + ' file' + (count === 1 ? '' : 's') + ' selected. Ready to upload.' : 'Choose up to 15 files.', count > 15 ? 'error' : '');
   resultsList.replaceChildren();
 });
 nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
@@ -140,14 +140,15 @@ photoForm?.addEventListener('submit', async (event) => {
     resultsList.append(row);
     showStatus(photoStatus, 'Uploading ' + (index + 1) + ' of ' + files.length + '… Please keep this page open.');
     try {
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG or WebP image.');
-      if (file.size > 20 * 1024 * 1024) throw new Error('Larger than 20 MB. Choose a smaller photo.');
-      const upload = await preparePhoto(file);
+      const video=['video/mp4','video/webm'].includes(file.type);
+      if (!video && !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG, WebP, MP4 or WebM file.');
+      if (file.size > (video ? 75_000_000 : 20 * 1024 * 1024)) throw new Error(video?'Video exceeds 75 MB.':'Photo exceeds 20 MB.');
+      const upload = video ? file : await preparePhoto(file);
       const payload = new FormData();
-      payload.set('name', name);
-      payload.set('photo', upload);
+      if(!video){payload.set('name', name);payload.set('photo', upload);}
       row.textContent = file.name + ' — uploading…';
-      const response = await fetch(apiUrl('/api/photos'), { method: 'POST', body: payload });
+      const response = video ? await fetch(apiUrl('/api/videos'), {method:'POST',headers:{'Content-Type':upload.type,'X-Upload-Name':name,'X-Upload-Filename':upload.name,'X-Upload-Size':String(upload.size)},body:upload})
+        : await fetch(apiUrl('/api/photos'), { method: 'POST', body: payload });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Upload failed. Please select this photo again to retry.');
       completed++;
@@ -160,7 +161,7 @@ photoForm?.addEventListener('submit', async (event) => {
   }
   photoInput.value = '';
   const failed = files.length - completed;
-  showStatus(photoStatus, completed + ' of ' + files.length + ' photos received and awaiting review.' + (failed ? ' ' + failed + ' failed. Select only the failed photos to try again.' : ' Thank you!'), failed ? 'error' : 'success');
+  showStatus(photoStatus, completed + ' of ' + files.length + ' files received and awaiting review.' + (failed ? ' ' + failed + ' failed. Select only the failed files to try again.' : ' Thank you!'), failed ? 'error' : 'success');
   uploading = false;
   setPhotoEnabled(true);
 });

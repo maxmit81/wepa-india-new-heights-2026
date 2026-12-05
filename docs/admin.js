@@ -31,7 +31,7 @@ downloadButton.addEventListener('click', async () => {
   if (window.showSaveFilePicker) {
     try {
       fileHandle = await window.showSaveFilePicker({
-        suggestedName: 'wepa-new-heights-photos.zip',
+        suggestedName: 'wepa-new-heights-media.zip',
         types: [{description:'ZIP archive', accept:{'application/zip':['.zip']}}]
       });
     } catch (error) {
@@ -63,7 +63,7 @@ downloadButton.addEventListener('click', async () => {
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = url; link.download = 'wepa-new-heights-photos.zip';
+      link.href = url; link.download = 'wepa-new-heights-media.zip';
       document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
@@ -122,8 +122,9 @@ async function loadSubmissions() {
     const article = document.createElement('article');
     article.className = 'admin-photo';
     article.dataset.photoId = photo.id;
-    const img = document.createElement('img');
-    img.alt = photo.caption || 'Submitted event photo';
+    const img = document.createElement(photo.mime?.startsWith('video/')?'video':'img');
+    if (img.tagName === 'VIDEO') {img.controls=true;img.preload='none';img.setAttribute('aria-label',photo.caption||'Submitted event video');}
+    else img.alt = photo.caption || 'Submitted event photo';
     watchPreview(img, photo.id, generation);
     const body = document.createElement('div'); body.className = 'admin-photo-body';
     const selectLabel = document.createElement('label'); selectLabel.className = 'photo-select';

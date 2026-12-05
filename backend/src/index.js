@@ -1,17 +1,57 @@
 import {photoArchive} from './archive.js';
 import {phaseAt, routeView, saveFix, OUTBOUND_AT, RETURN_AT} from './route.js';
+import {generateVapidKeys} from '@mmmike/web-push/vapid';
+import {sendPushNotification, isPushServiceEndpoint} from '@mmmike/web-push/send';
 
 const MAX_BYTES = 1_500_000;
 const MAX_BULK = 500;
 const MAX_TOTAL_BYTES = 10_000_000_000;
 const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
+const MAX_VIDEO_BYTES = 75_000_000;
+const hex = bytes => [...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
+async function hash(value) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))); }
+async function deviceAllowed(request, env) {
+  const auth=request.headers.get('Authorization')||'';
+  if(!auth.startsWith('Basic ')) return false;
+  let credentials;
+  try { credentials=atob(auth.slice(6)); } catch { return false; }
+  if(!credentials.startsWith('bus:')) return false;
+  const stored=await env.DB.prepare('SELECT token_hash FROM bus_device WHERE id=1').first();
+  if(!stored) return false;
+  const actual=await hash(credentials.slice(4));
+  let difference=0;
+  for(let i=0;i<64;i++) difference|=actual.charCodeAt(i)^stored.token_hash.charCodeAt(i);
+  return difference===0;
+}
+async function pushKeys(env) {
+  let keys=await env.DB.prepare('SELECT * FROM push_keys WHERE id=1').first();
+  if(!keys) {
+    const generated=await generateVapidKeys();
+    await env.DB.prepare('INSERT OR IGNORE INTO push_keys (id,public_key,private_key) VALUES (1,?,?)')
+      .bind(generated.publicKey,generated.privateKey).run();
+    keys=await env.DB.prepare('SELECT * FROM push_keys WHERE id=1').first();
+  }
+  return keys;
+}
+async function notifyReview(env,id,kind) {
+  const subscriptions=await env.DB.prepare('SELECT endpoint,subscription FROM push_subscriptions LIMIT 5').all();
+  if(!subscriptions.results.length) return;
+  const keys=await pushKeys(env);
+  const payload={title:'New '+kind+' to review',body:'Tap to preview and approve or reject.',url:'/wepa-india-new-heights-2026/admin.html?photo='+id};
+  await Promise.allSettled(subscriptions.results.map(async row=>{
+    const delivered=await sendPushNotification(JSON.parse(row.subscription),payload,
+      {publicKey:keys.public_key,privateKey:keys.private_key,subject:'https://maxmit81.github.io/wepa-india-new-heights-2026/'});
+    if(!delivered) await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint=?').bind(row.endpoint).run();
+  }));
+}
 
 function cors(request, env) {
   const origin = request.headers.get('Origin');
   return origin && origin === env.ALLOWED_ORIGIN ? {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Upload-Name, X-Upload-Caption, X-Upload-Filename, X-Upload-Size',
     'Vary': 'Origin'
   } : {};
 }
@@ -122,7 +162,7 @@ async function weather(env) {
 
 export default {
   async scheduled(event, env) { await cleanupIncomplete(env); },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
     const headers = cors(request, env);
@@ -133,7 +173,7 @@ export default {
     }
     const isAdmin = path.startsWith('/api/admin/');
     if (isAdmin && !(await adminAllowed(request, env))) return json({ error: 'Incorrect review key.' }, 401, headers);
-    if (request.method === 'POST' && request.headers.get('Origin') !== env.ALLOWED_ORIGIN) {
+    if (request.method === 'POST' && path !== '/api/bus/location' && request.headers.get('Origin') !== env.ALLOWED_ORIGIN) {
       return json({ error: 'Open this form from the event website.' }, 403, headers);
     }
     try {
@@ -144,6 +184,48 @@ export default {
       if (path === '/api/route' && request.method === 'GET') {
         const row = await env.DB.prepare('SELECT * FROM bus_route WHERE id=1').first();
         return json(routeView(Date.now(),row),200,headers);
+      }
+      if (path === '/api/bus/location' && request.method === 'POST') {
+        if (!(await deviceAllowed(request,env))) return json({error:'Unauthorised device.'},401,headers);
+        const row=await env.DB.prepare('SELECT sharing_enabled FROM bus_route WHERE id=1').first();
+        if(!row?.sharing_enabled) return json([],200,headers);
+        const input=await request.json();
+        if(input?._type!=='location') return json([],200,headers);
+        const observed=Number(input.tst)*1000;
+        if(!Number.isFinite(observed)||Math.abs(Date.now()-observed)>120000) return json([],200,headers);
+        const result=await saveFix(env,{latitude:input.lat,longitude:input.lon,accuracy:input.acc,speed:input.vel==null?null:Number(input.vel)/3.6});
+        return json([],result.status===200||result.status===409?200:result.status,headers);
+      }
+      if (path === '/api/admin/route/config' && request.method === 'GET') {
+        const [row,device]=await Promise.all([
+          env.DB.prepare('SELECT sharing_enabled,fix_at FROM bus_route WHERE id=1').first(),
+          env.DB.prepare('SELECT id FROM bus_device WHERE id=1').first()
+        ]);
+        return json({enabled:!!row?.sharing_enabled,configured:!!device,lastFix:row?.fix_at},200,headers);
+      }
+      if (path === '/api/admin/route/device' && request.method === 'POST') {
+        const token=hex(crypto.getRandomValues(new Uint8Array(32)));
+        await env.DB.prepare('INSERT INTO bus_device (id,token_hash) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash').bind(await hash(token)).run();
+        await env.DB.prepare('UPDATE bus_route SET sharing_enabled=0 WHERE id=1').run();
+        return json({username:'bus',password:token,endpoint:new URL('/api/bus/location',request.url).href},200,headers);
+      }
+      if (path === '/api/admin/route/sharing' && request.method === 'POST') {
+        const {enabled}=await request.json();
+        if(typeof enabled!=='boolean') return json({error:'Invalid setting.'},400,headers);
+        if(enabled && !(await env.DB.prepare('SELECT id FROM bus_device WHERE id=1').first())) return json({error:'Set up the phone first.'},409,headers);
+        await env.DB.prepare('UPDATE bus_route SET sharing_enabled=?,fix_at=NULL,updated_at=? WHERE id=1').bind(enabled?1:0,new Date().toISOString()).run();
+        return json({enabled},200,headers);
+      }
+      if (path === '/api/admin/push/key' && request.method === 'GET') {
+        const keys=await pushKeys(env); return json({publicKey:keys.public_key},200,headers);
+      }
+      if (path === '/api/admin/push/subscription' && request.method === 'POST') {
+        const subscription=await request.json();
+        if(!isPushServiceEndpoint(subscription?.endpoint)||typeof subscription.keys?.p256dh!=='string'||typeof subscription.keys?.auth!=='string')
+          return json({error:'Invalid notification subscription.'},400,headers);
+        await env.DB.prepare('INSERT INTO push_subscriptions(endpoint,subscription) VALUES (?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription')
+          .bind(subscription.endpoint,JSON.stringify(subscription)).run();
+        return json({saved:true},200,headers);
       }
       if (path === '/api/admin/route/location' && request.method === 'POST') {
         const result=await saveFix(env,await request.json());
@@ -166,7 +248,7 @@ export default {
       }
       if (path === '/api/photos' && request.method === 'GET') {
         const offset = offsetFrom(url);
-        const result = await env.DB.prepare("SELECT id, caption, uploader_name AS name FROM photos WHERE status = 'approved' ORDER BY created_at DESC, id DESC LIMIT 61 OFFSET ?").bind(offset).all();
+        const result = await env.DB.prepare("SELECT id, caption, uploader_name AS name, mime_type AS mime FROM photos WHERE status = 'approved' ORDER BY created_at DESC, id DESC LIMIT 61 OFFSET ?").bind(offset).all();
         return json({photos:result.results.slice(0,60),nextOffset:result.results.length > 60 ? offset + 60 : null},200,headers);
       }
       if (path === '/api/photos' && request.method === 'POST') {
@@ -198,7 +280,39 @@ export default {
           await env.DB.prepare("DELETE FROM photos WHERE id=? AND status='uploading'").bind(id).run();
           throw error;
         }
+        ctx?.waitUntil(notifyReview(env,id,'photo').catch(error=>console.error('Push failed',error)));
         return json({ id, status: 'pending' }, 201, headers);
+      }
+      if (path === '/api/videos' && request.method === 'POST') {
+        const mime=(request.headers.get('Content-Type')||'').split(';')[0];
+        const size=Number(request.headers.get('Content-Length')||request.headers.get('X-Upload-Size'));
+        const name=(request.headers.get('X-Upload-Name')||'').trim().slice(0,60);
+        const filename=(request.headers.get('X-Upload-Filename')||'video').slice(0,180);
+        const caption=(request.headers.get('X-Upload-Caption')||'').trim().slice(0,140);
+        if(!name||!VIDEO_TYPES[mime]||!Number.isSafeInteger(size)||size<1000||size>MAX_VIDEO_BYTES||!request.body)
+          return json({error:'Choose an MP4 or WebM video up to 75 MB.'},400,headers);
+        const reader=request.body.getReader();
+        const first=await reader.read();
+        if(first.done || (mime==='video/mp4' && String.fromCharCode(...first.value.slice(4,8))!=='ftyp') ||
+          (mime==='video/webm' && ![26,69,223,163].every((b,i)=>first.value[i]===b)))
+          return json({error:'Invalid video file.'},400,headers);
+        let received=0;
+        const stream=new ReadableStream({async pull(controller){const chunk=first.value; if(chunk){first.value=null;received+=chunk.length;controller.enqueue(chunk);return;}const next=await reader.read();if(next.done){if(received!==size)controller.error(Error('Video length mismatch'));else controller.close();}else{received+=next.value.length;if(received>size)controller.error(Error('Video too large'));else controller.enqueue(next.value);}},cancel(){reader.cancel();}});
+        const id=crypto.randomUUID(),key=objectKey(id);
+        const reservation=await env.DB.prepare(
+          "INSERT INTO photos (id,original_name,mime_type,bytes,caption,uploader_name,storage_key,status) SELECT ?,?,?,?,?,?,?,'uploading' WHERE COALESCE((SELECT SUM(bytes) FROM photos WHERE status != 'rejected'),0) + ? <= ?"
+        ).bind(id,filename,mime,size,caption,name,key,size,MAX_TOTAL_BYTES).run();
+        if(!reservation.meta.changes)return json({error:'The 10 GB media space is full.'},507,headers);
+        try {
+          await env.PHOTOS.put(key,stream,{httpMetadata:{contentType:mime}});
+          await env.DB.prepare("UPDATE photos SET status='pending' WHERE id=? AND status='uploading'").bind(id).run();
+        } catch(error) {
+          await env.PHOTOS.delete(key);
+          await env.DB.prepare("DELETE FROM photos WHERE id=? AND status='uploading'").bind(id).run();
+          throw error;
+        }
+        ctx?.waitUntil(notifyReview(env,id,'video').catch(error=>console.error('Push failed',error)));
+        return json({id,status:'pending'},201,headers);
       }
       if (path === '/api/feedback' && request.method === 'POST') {
         const input = await request.json();
@@ -218,19 +332,24 @@ export default {
         const id = (photoMatch || pendingMatch)[1];
         const photo = await env.DB.prepare('SELECT image_data, storage_key, mime_type, status FROM photos WHERE id = ?').bind(id).first();
         if (!photo || !['pending','approved'].includes(photo.status) || (!pendingMatch && photo.status !== 'approved')) return new Response('Not found', { status: 404, headers });
-        const stored = photo.storage_key ? await env.PHOTOS.get(photo.storage_key) : null;
+        const rangeHeader=photo.mime_type.startsWith('video/')?request.headers.get('Range'):null;
+        const stored = photo.storage_key ? await env.PHOTOS.get(photo.storage_key,rangeHeader?{range:request.headers}:undefined) : null;
         const body = stored?.body || (photo.image_data ? new Uint8Array(photo.image_data) : null);
         if (!body) return new Response('Not found', { status: 404, headers });
-        return new Response(body, { headers: {
+        const partial=stored?.range && rangeHeader;
+        const range=stored?.range;
+        return new Response(body, {status:partial?206:200, headers: {
           ...headers, 'Content-Type': photo.mime_type, 'Content-Disposition': 'inline',
+          ...(photo.mime_type.startsWith('video/')?{'Accept-Ranges':'bytes'}:{}),
+          ...(partial?{'Content-Range':`bytes ${range.offset}-${range.offset+range.length-1}/${stored.size}`,'Content-Length':String(range.length)}:{}),
           'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'
         } });
       }
       if (path === '/api/admin/submissions' && request.method === 'GET') {
         const offset = offsetFrom(url);
         const [photos, approved, feedback, usage] = await Promise.all([
-          env.DB.prepare("SELECT id, caption, uploader_name AS name, created_at AS createdAt FROM photos WHERE status IN ('pending','deleting') ORDER BY created_at DESC, id DESC LIMIT 501 OFFSET ?").bind(offset).all(),
-          env.DB.prepare("SELECT id, caption, uploader_name AS name, created_at AS createdAt FROM photos WHERE status='approved' ORDER BY created_at DESC, id DESC LIMIT 501 OFFSET ?").bind(offset).all(),
+          env.DB.prepare("SELECT id, caption, uploader_name AS name, mime_type AS mime, created_at AS createdAt FROM photos WHERE status IN ('pending','deleting') ORDER BY created_at DESC, id DESC LIMIT 501 OFFSET ?").bind(offset).all(),
+          env.DB.prepare("SELECT id, caption, uploader_name AS name, mime_type AS mime, created_at AS createdAt FROM photos WHERE status='approved' ORDER BY created_at DESC, id DESC LIMIT 501 OFFSET ?").bind(offset).all(),
           env.DB.prepare('SELECT * FROM feedback ORDER BY created_at DESC LIMIT 100').all(),
           env.DB.prepare("SELECT COALESCE(SUM(bytes),0) AS usedBytes FROM photos WHERE status != 'rejected'").first()
         ]);

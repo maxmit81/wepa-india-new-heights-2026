@@ -23,7 +23,7 @@ export function routeView(now, row) {
   const points=(phase==='return'||phase==='ended'?[...POINTS].reverse():POINTS)
     .map(({name,detail,color})=>({name,detail,color}));
   const result={phase,points,progress:phase==='arrived'||phase==='ended'?1:0,next:null,etaMinutes:null,updatedAt:null,live:false};
-  if (phase==='countdown'||phase==='arrived'||phase==='ended') return result;
+  if (phase==='countdown'||phase==='arrived'||phase==='ended'||row?.sharing_enabled===0) return result;
   const fixAt=Date.parse(row?.fix_at||'');
   const scheduledStart=phase==='return'?RETURN_AT:OUTBOUND_AT;
   if (!Number.isFinite(fixAt)||fixAt<scheduledStart||now-fixAt>180000 || fixAt>now+30000) return result;

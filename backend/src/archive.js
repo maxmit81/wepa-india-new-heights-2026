@@ -53,7 +53,7 @@ export function photoArchive(rows, readPhoto) {
     }
     for await (const photo of rows) {
       if (directory.length >= 65534) throw new Error('Too many photos for one ZIP');
-      const extension = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[photo.mime_type];
+      const extension = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/webm':'webm'}[photo.mime_type];
       if (!extension) throw new Error('Unsupported photo type in archive');
       const name = photo.status + '/' + photo.id + '.' + extension;
       const object = await readPhoto(photo);

@@ -121,6 +121,7 @@ async function loadSubmissions() {
   for (const photo of [...data.pending.map(p => ({...p, status:'pending'})), ...(data.approved || []).map(p => ({...p, status:'approved'}))]) {
     const article = document.createElement('article');
     article.className = 'admin-photo';
+    article.dataset.photoId = photo.id;
     const img = document.createElement('img');
     img.alt = photo.caption || 'Submitted event photo';
     watchPreview(img, photo.id, generation);
@@ -153,6 +154,14 @@ async function loadSubmissions() {
       controls.append(button);
     }
     body.append(caption, meta, controls); article.append(img, body); (photo.status === 'approved' ? approved : pending).append(article);
+  }
+  const photoId = new URLSearchParams(location.search).get('photo');
+  if (photoId && /^[a-f0-9-]{36}$/.test(photoId)) {
+    const target = [...document.querySelectorAll('.admin-photo')].find(card => card.dataset.photoId === photoId);
+    if (target) {
+      target.classList.add('photo-from-alert');
+      target.scrollIntoView({block:'center',behavior:'smooth'});
+    }
   }
   updateSelection();
   for (const item of data.feedback) {

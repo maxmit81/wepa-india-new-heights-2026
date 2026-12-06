@@ -2,7 +2,7 @@ self.addEventListener('push',event=>{
   let data={}; try {data=event.data?.json()||{};}catch{}
   const url=data.url||'/wepa-india-new-heights-2026/admin.html';
   event.waitUntil(self.registration.showNotification(data.title||'New upload to review',{
-    body:data.body||'Tap to open the review desk.',icon:'app-icon-192.png',tag:'review-'+url,data:{url}
+    body:data.body||'Tap to open the review desk.',icon:'admin-icon-192.png',tag:'review-'+url,data:{url}
   }));
 });
 self.addEventListener('notificationclick',event=>{

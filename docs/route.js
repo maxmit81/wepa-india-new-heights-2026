@@ -1,6 +1,4 @@
 (() => {
-  const outbound=Date.parse('2026-12-07T09:00:00+05:30');
-  const returning=Date.parse('2026-12-10T12:00:00+05:30');
   const office=[{name:'Office',detail:'Romell Tech Park',color:'blue'}, {name:'Bhandup',detail:'Pumping Station',color:'green'}, {name:'Rabale',detail:'Railway Station',color:'yellow'}, {name:'Athiva',detail:'Resort',color:'red'}];
   const $=id=>document.getElementById(id);
   const panel=$('routeTracker');
@@ -35,17 +33,6 @@
     $('routeFreshness').textContent=finished?'':data.live?`Bus GPS updated ${new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'}).format(new Date(data.updatedAt))} IST · approximate travel time`:'Live tracking paused. The bus phone must keep location sharing open.';
     panel.querySelector('.route-track').setAttribute('aria-label',`Route from ${points[0].name} through ${points[1].name} and ${points[2].name} to ${points[3].name}; ${Math.round(progress*100)}% of the strip completed`);
   }
-  async function refresh(){
-    const now=Date.now();
-    if(now<outbound)return;
-    try{
-      const res=await fetch((window.WEPA_API_BASE||'https://wepa-new-heights-api.maxmit81.workers.dev')+'/api/route',{cache:'no-store',signal:AbortSignal.timeout(8000)});
-      if(!res.ok)throw Error('Route API unavailable');
-      show(await res.json());
-    }catch{
-      // Never invent a bus location or an arrival. Only the scheduled phase is known offline.
-      show({phase:now>=returning?'return':'outbound',live:false});
-    }
-  }
-  refresh();setInterval(refresh,15000);
+  // The event is complete; the final card no longer waits for GPS updates.
+  show({phase:'ended',live:false});
 })();
